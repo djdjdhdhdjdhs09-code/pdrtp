@@ -1,0 +1,23 @@
+name: PDRTP
+main: rw.pdrtp.PDRTP
+version: 1.0
+api-version: '1.21.11'
+description: "PD RTP: random teleport with a menu and a teleport animation"
+commands:
+  rtp:
+    description: Random teleport
+    usage: /rtp [overworld|nether|end|reload]
+    aliases: [wild, pdrtp]
+permissions:
+  pdrtp.use:
+    description: Use /rtp
+    default: true
+  pdrtp.bypass:
+    description: No cooldown
+    default: op
+  pdrtp.instant:
+    description: No countdown animation (teleport right away)
+    default: false
+  pdrtp.admin:
+    description: Reload the config
+    default: op
