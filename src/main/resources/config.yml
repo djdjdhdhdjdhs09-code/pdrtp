@@ -1,0 +1,54 @@
+# PD RTP - random teleport. Edit, then /rtp reload (or restart).
+
+countdown-seconds: 3        # animation time before the teleport
+cooldown-seconds: 60        # per player (permission pdrtp.bypass = no cooldown, pdrtp.instant = no animation)
+cancel-on-move: true        # moving during the countdown cancels it
+cancel-on-damage: true
+protect-seconds: 5          # damage protection after landing (0 = off)
+max-tries: 30               # how many random spots are tried to find a safe one
+
+# One menu button per entry. "world" must be the real folder name of the world.
+# min/max = distance in blocks from center-x / center-z. Set enabled: false to hide a button.
+worlds:
+  overworld:
+    world: world
+    name: "Overworld"
+    icon: "✦"
+    color: "#7CE08A"
+    min: 500
+    max: 10000
+    center-x: 0
+    center-z: 0
+    enabled: true
+  nether:
+    world: world_nether
+    name: "Nether"
+    icon: "🔥"
+    color: "#FF7A59"
+    min: 200
+    max: 3000
+    center-x: 0
+    center-z: 0
+    enabled: true
+  end:
+    world: world_the_end
+    name: "The End"
+    icon: "◆"
+    color: "#C58CFF"
+    min: 100
+    max: 1000
+    center-x: 0
+    center-z: 0
+    enabled: false
+
+messages:
+  prefix: "<gradient:#7c5cff:#00e5ff><bold>PD RTP</bold></gradient> <dark_gray>┃</dark_gray> "
+  cooldown: "<red>Please wait <white><n></white> seconds before using RTP again."
+  busy: "<red>You are already teleporting."
+  unknown: "<red>Unknown or disabled place. Use /rtp to open the menu."
+  no-world: "<red>That world is not loaded on this server."
+  no-permission: "<red>You do not have permission."
+  reloaded: "<green>Config reloaded."
+  moved: "You moved"
+  damaged: "You took damage"
+  no-spot: "No safe place found, try again"
