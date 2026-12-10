@@ -12,6 +12,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -25,6 +26,7 @@ public final class PDRTP extends JavaPlugin implements CommandExecutor, TabCompl
     static final MiniMessage MM = MiniMessage.miniMessage();
     final Map<UUID, Anim> running = new HashMap<>();
     private final Map<UUID, Long> cooldown = new HashMap<>();
+    private final Map<UUID, Long> safeUntil = new HashMap<>();
     private Gui gui;
     private Finder finder;
 
@@ -78,6 +80,20 @@ public final class PDRTP extends JavaPlugin implements CommandExecutor, TabCompl
         if (s > 0) cooldown.put(p.getUniqueId(), System.currentTimeMillis() + s * 1000L);
     }
 
+    /** play a sound from the config (sounds.<key>); a blank name = silent */
+    void play(Player p, String key) {
+        String name = getConfig().getString("sounds." + key + ".name", "");
+        if (name == null || name.isBlank()) return;
+        p.playSound(p.getLocation(), name, (float) getConfig().getDouble("sounds." + key + ".volume", 1.0),
+                (float) getConfig().getDouble("sounds." + key + ".pitch", 1.0));
+    }
+
+    /** no fall damage for a few seconds after the sky drop */
+    void protect(Player p) {
+        int s = getConfig().getInt("protect-seconds", 5);
+        if (s > 0) safeUntil.put(p.getUniqueId(), System.currentTimeMillis() + s * 1000L);
+    }
+
     void start(Player p, String key) {
         if (!p.hasPermission("pdrtp.use")) {
             say(p, "no-permission");
@@ -109,11 +125,25 @@ public final class PDRTP extends JavaPlugin implements CommandExecutor, TabCompl
 
     @EventHandler
     public void onDamage(EntityDamageEvent e) {
-        if (!getConfig().getBoolean("cancel-on-damage", true)) return;
-        if (e.getEntity() instanceof Player p) {
-            Anim a = running.get(p.getUniqueId());
-            if (a != null) a.abort("damaged");
+        if (!(e.getEntity() instanceof Player p)) return;
+        Anim a = running.get(p.getUniqueId());
+        if (a != null && a.dropping()) {
+            e.setCancelled(true);
+            return;
         }
+        Long until = safeUntil.get(p.getUniqueId());
+        if (until != null && until > System.currentTimeMillis() && e.getCause() == EntityDamageEvent.DamageCause.FALL) {
+            e.setCancelled(true);
+            return;
+        }
+        if (a != null && getConfig().getBoolean("cancel-on-damage", true)) a.abort("damaged");
+    }
+
+    @EventHandler
+    public void onSneak(PlayerToggleSneakEvent e) {
+        if (!e.isSneaking()) return;
+        Anim a = running.get(e.getPlayer().getUniqueId());
+        if (a != null) a.skip();
     }
 
     @EventHandler
@@ -150,4 +180,4 @@ public final class PDRTP extends JavaPlugin implements CommandExecutor, TabCompl
         }
         return out;
     }
-          }
+}
