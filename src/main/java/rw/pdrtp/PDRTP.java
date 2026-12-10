@@ -89,8 +89,7 @@ public final class PDRTP extends JavaPlugin implements CommandExecutor, TabCompl
     }
 
     /** no fall damage for a few seconds after the sky drop */
-    void protect(Player p) {
-        int s = getConfig().getInt("protect-seconds", 5);
+    void protect(Player p, int s) {
         if (s > 0) safeUntil.put(p.getUniqueId(), System.currentTimeMillis() + s * 1000L);
     }
 
