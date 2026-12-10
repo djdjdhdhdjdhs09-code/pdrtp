@@ -5,9 +5,12 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 
 import java.time.Duration;
@@ -15,11 +18,11 @@ import java.util.Locale;
 
 /**
  * One teleport, in 3 parts:
- * 1) "loading chunks" while a safe place is searched, 2) title + chat countdown 3..2..1, 3) the player lands high in the sky
- * and falls down with a biome title, boss bar and a height counter (Shift = skip).
+ * 1) "loading chunks" while a safe place is searched, 2) title + chat countdown 3..2..1, 3) the player is lifted up with clouds
+ * and wind, 4) sent above the target and falls down with a biome title, boss bar and a height counter (Shift = skip).
  */
 final class Anim extends BukkitRunnable {
-    private enum Phase { SEARCH, COUNT, WAIT, DROP }
+    private enum Phase { SEARCH, COUNT, RISE, WAIT, DROP }
 
     private final PDRTP pl;
     private final Player p;
@@ -27,7 +30,8 @@ final class Anim extends BukkitRunnable {
     private final ConfigurationSection cfg;
     private final boolean instant;
     private Phase phase = Phase.SEARCH;
-    private int t, ct, dropT;
+    private int t, ct, dropT, riseT;
+    private double riseTop, lastY;
     private double totalDrop;
     private Location start;
     private volatile Location target;
@@ -64,7 +68,7 @@ final class Anim extends BukkitRunnable {
     }
 
     boolean dropping() {
-        return phase == Phase.WAIT || phase == Phase.DROP;
+        return phase == Phase.RISE || phase == Phase.WAIT || phase == Phase.DROP;
     }
 
     /** the animation ends (player left, plugin disabled, or landed) */
@@ -78,6 +82,7 @@ final class Anim extends BukkitRunnable {
             }
         }
         if (bar != null) p.hideBossBar(bar);
+        if (phase == Phase.RISE) p.removePotionEffect(PotionEffectType.LEVITATION);
         pl.running.remove(p.getUniqueId());
     }
 
@@ -102,6 +107,10 @@ final class Anim extends BukkitRunnable {
         t += 2;
         if (phase == Phase.DROP) {
             drop();
+            return;
+        }
+        if (phase == Phase.RISE) {
+            rise();
             return;
         }
         if (phase == Phase.WAIT) {
@@ -156,12 +165,55 @@ final class Anim extends BukkitRunnable {
         pl.play(p, "count");
     }
 
-    /** send the player up, then let them fall down to the safe spot */
+    /** the countdown is over: lift the player up (clouds + wind), or go straight to the target when there is no room */
     private void go() {
+        World pw = p.getWorld();
+        double ceil = (pw.getEnvironment() == World.Environment.NETHER ? pw.getLogicalHeight() : pw.getMaxHeight()) - 3;
+        double rise = instant ? 0 : Math.min(Math.max(0, pl.getConfig().getInt("rise-height", 100)), ceil - p.getY());
+        if (rise < 10) {
+            teleportUp();
+            return;
+        }
+        phase = Phase.RISE;
+        riseT = 0;
+        riseTop = p.getY() + rise;
+        lastY = p.getY();
+        p.clearTitle();
+        p.sendActionBar(Component.empty());
+        int amp = (int) Math.max(0, Math.min(250, pl.getConfig().getInt("rise-speed", 30) - 1));
+        p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 20 * 30, amp, false, false, false));
+        pl.play(p, "launch");
+    }
+
+    /** every 2 ticks while rising: clouds around the screen, wind, and the check for the top */
+    private void rise() {
+        riseT += 2;
+        p.setFallDistance(0f);
+        Location e = p.getEyeLocation();
+        p.spawnParticle(Particle.CLOUD, e, 30, 1.2, 0.9, 1.2, 0.02);
+        p.getWorld().spawnParticle(Particle.CLOUD, p.getLocation(), 8, 0.4, 0.4, 0.4, 0.02);
+        if (riseT % 4 == 0) pl.play(p, "rise");
+        double y = p.getY();
+        boolean stuck = false;
+        if (riseT % 20 == 0) {
+            stuck = y - lastY < 1.0;
+            lastY = y;
+        }
+        if (y >= riseTop - 1 || stuck || riseT > 400) endRise();
+    }
+
+    private void endRise() {
+        if (phase != Phase.RISE) return;
+        p.removePotionEffect(PotionEffectType.LEVITATION);
+        teleportUp();
+    }
+
+    /** send the player high above the safe spot, then let them fall down to it */
+    private void teleportUp() {
         Location dest = target;
         World w = dest.getWorld();
         double ceiling = (w.getEnvironment() == World.Environment.NETHER ? w.getLogicalHeight() : w.getMaxHeight()) - 3;
-        double drop = instant ? 0 : Math.max(0, pl.getConfig().getInt("drop-height", 150));
+        double drop = instant ? 0 : Math.max(0, pl.getConfig().getInt("drop-height", 120));
         double y = Math.min(dest.getY() + drop, ceiling);
         totalDrop = Math.max(0, y - dest.getY());
         Location hi = dest.clone();
@@ -177,6 +229,7 @@ final class Anim extends BukkitRunnable {
                 stop();
                 return;
             }
+            pl.play(p, "teleport");
             arrive();
         }));
     }
@@ -192,7 +245,6 @@ final class Anim extends BukkitRunnable {
                 c(pl.msg("arrive-subtitle").replace("<how>", how).replace("<x>", String.valueOf(target.getBlockX()))
                         .replace("<z>", String.valueOf(target.getBlockZ()))),
                 Title.Times.times(Duration.ofMillis(400), Duration.ofMillis(3600), Duration.ofMillis(1000))));
-        pl.play(p, "arrive");
         if (totalDrop <= 10) {
             land();
             return;
@@ -215,11 +267,16 @@ final class Anim extends BukkitRunnable {
         }
         bar.progress((float) Math.max(0, Math.min(1, alt / totalDrop)));
         p.sendActionBar(c(pl.msg("skip").replace("<n>", String.valueOf((int) alt))));
-        if (dropT % 6 == 0) pl.play(p, "wind");
+        if (alt > totalDrop * 0.75) p.spawnParticle(Particle.CLOUD, p.getEyeLocation(), 12, 1.2, 0.9, 1.2, 0.02);
+        if (dropT % 6 == 0) pl.play(p, "fall");
     }
 
-    /** Shift pressed while falling: go straight to the ground */
+    /** Shift pressed: finish the rise, or go straight to the ground while falling */
     void skip() {
+        if (phase == Phase.RISE) {
+            endRise();
+            return;
+        }
         if (phase != Phase.DROP) return;
         phase = Phase.WAIT;
         p.setFallDistance(0f);
@@ -231,6 +288,7 @@ final class Anim extends BukkitRunnable {
         pl.protect(p);
         p.sendActionBar(Component.empty());
         pl.play(p, "land");
+        pl.play(p, "land2");
         stop();
     }
-}
+            }
