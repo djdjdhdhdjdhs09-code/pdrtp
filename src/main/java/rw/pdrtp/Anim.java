@@ -17,23 +17,26 @@ import java.time.Duration;
 import java.util.Locale;
 
 /**
- * One teleport, in 3 parts:
- * 1) "loading chunks" while a safe place is searched, 2) title + chat countdown 3..2..1, 3) the player is lifted up with clouds
- * and wind, 4) sent above the target and falls down with a biome title, boss bar and a height counter (Shift = skip).
- * Anything that involves the Nether is a plain teleport (the Nether roof is bedrock).
+ * One teleport (same order as the reference video):
+ * 1) title "TELEPORTING / SNEAK TO CANCEL TAKEOFF" + countdown in the action bar + yellow boss bar "TAKING OFF FROM ...",
+ * 2) the player takes off straight up through the clouds (height counter, "OVER THE CLOUDS"),
+ * 3) "LOADING CHUNKS" if the safe place is not found yet, 4) sent above the target, green boss bar "LANDING IN <biome>",
+ * 5) falls down (Shift = skip), 6) title "TELEPORTED" + chat line.
+ * Anything that involves the Nether (or a roof above the player) is a plain teleport.
  */
 final class Anim extends BukkitRunnable {
-    private enum Phase { SEARCH, COUNT, RISE, WAIT, DROP }
+    private enum Phase { COUNT, RISE, HOVER, WAIT, DROP }
 
     private final PDRTP pl;
     private final Player p;
     private final World world;
     private final ConfigurationSection cfg;
     private final boolean instant;
-    private Phase phase = Phase.SEARCH;
-    private int t, ct, dropT, riseT;
-    private double riseTop, lastY;
+    private Phase phase = Phase.COUNT;
+    private int t, ct, dropT, riseT, hoverT;
+    private double riseTop, riseStart, lastY;
     private double totalDrop;
+    private boolean levitating;
     private Location start;
     private volatile Location target;
     private volatile boolean failed;
@@ -53,15 +56,37 @@ final class Anim extends BukkitRunnable {
         return PDRTP.MM.deserialize(mini);
     }
 
+    private static String label(World w) {
+        return switch (w.getEnvironment()) {
+            case NETHER -> "THE NETHER";
+            case THE_END -> "THE END";
+            default -> "THE OVERWORLD";
+        };
+    }
+
+    private static String nice(String s) {
+        StringBuilder b = new StringBuilder();
+        for (String w : s.split(" ")) {
+            if (w.isEmpty()) continue;
+            if (b.length() > 0) b.append(' ');
+            b.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1));
+        }
+        return b.toString();
+    }
+
     void start() {
         start = p.getLocation().clone();
+        p.sendMessage(c(pl.msg("chat-start")));
+        bar = BossBar.bossBar(c(pl.msg("bossbar-up").replace("<world>", label(p.getWorld()))), 0f,
+                BossBar.Color.YELLOW, BossBar.Overlay.PROGRESS);
+        p.showBossBar(bar);
         pl.finder().find(world, cfg.getInt("min", 500), cfg.getInt("max", 5000), cfg.getInt("center-x", 0), cfg.getInt("center-z", 0))
                 .thenAccept(loc -> {
                     if (loc == null) {
                         failed = true;
                         return;
                     }
-                    biome = loc.getBlock().getBiome().getKey().getKey().replace('_', ' ');
+                    biome = nice(loc.getBlock().getBiome().getKey().getKey().replace('_', ' '));
                     target = loc;
                 });
         started = true;
@@ -69,7 +94,7 @@ final class Anim extends BukkitRunnable {
     }
 
     boolean dropping() {
-        return phase == Phase.RISE || phase == Phase.WAIT || phase == Phase.DROP;
+        return phase == Phase.RISE || phase == Phase.HOVER || phase == Phase.WAIT || phase == Phase.DROP;
     }
 
     /** the animation ends (player left, plugin disabled, or landed) */
@@ -83,19 +108,43 @@ final class Anim extends BukkitRunnable {
             }
         }
         if (bar != null) p.hideBossBar(bar);
-        if (phase == Phase.RISE) p.removePotionEffect(PotionEffectType.LEVITATION);
+        if (levitating) p.removePotionEffect(PotionEffectType.LEVITATION);
         pl.running.remove(p.getUniqueId());
     }
 
-    /** the teleport is cancelled with a message (only before the player is sent up) */
+    /** cancelled during the countdown, with a message */
     void abort(String reasonKey) {
-        if (finished || dropping()) return;
+        if (finished || phase != Phase.COUNT) return;
         stop();
+        cancelled(reasonKey);
+    }
+
+    /** cancelled while flying up: the player falls back down without damage */
+    private void cancelTakeoff(String reasonKey) {
+        if (finished || (phase != Phase.RISE && phase != Phase.HOVER)) return;
+        stop();
+        p.setFallDistance(0f);
+        pl.protect(p, 20);
+        cancelled(reasonKey);
+    }
+
+    private void cancelled(String reasonKey) {
         p.clearTitle();
         p.sendActionBar(Component.empty());
         pl.play(p, "cancel");
         p.showTitle(Title.title(c("<red><bold>CANCELLED"), c("<gray>" + pl.msg(reasonKey)),
                 Title.Times.times(Duration.ZERO, Duration.ofMillis(1500), Duration.ofMillis(500))));
+    }
+
+    /** Shift pressed */
+    void sneak() {
+        switch (phase) {
+            case COUNT -> abort("sneak");
+            case RISE, HOVER -> cancelTakeoff("sneak");
+            case DROP -> skip();
+            default -> {
+            }
+        }
     }
 
     @Override
@@ -106,50 +155,14 @@ final class Anim extends BukkitRunnable {
             return;
         }
         t += 2;
-        if (phase == Phase.DROP) {
-            drop();
-            return;
-        }
-        if (phase == Phase.RISE) {
-            rise();
-            return;
-        }
-        if (phase == Phase.WAIT) {
-            if (t > 1200) stop();
-            return;
-        }
-        if (!instant && pl.getConfig().getBoolean("cancel-on-move", true)) {
-            Location now = p.getLocation();
-            if (now.getWorld() != start.getWorld() || Math.hypot(now.getX() - start.getX(), now.getZ() - start.getZ()) > 0.6) {
-                abort("moved");
-                return;
+        switch (phase) {
+            case COUNT -> count();
+            case RISE -> rise();
+            case HOVER -> hover();
+            case DROP -> drop();
+            default -> {
+                if (t > 3000) stop();
             }
-        }
-        if (failed) {
-            abort("no-spot");
-            return;
-        }
-        if (phase == Phase.SEARCH) {
-            if (target == null) {
-                p.sendActionBar(c(pl.msg("loading")));
-                if (t > 400) abort("no-spot");
-                return;
-            }
-            if (instant) {
-                go();
-                return;
-            }
-            p.sendActionBar(Component.empty());
-            phase = Phase.COUNT;
-            ct = 0;
-            second(secs());
-            return;
-        }
-        ct += 2;
-        if (ct % 20 == 0) {
-            int left = secs() - ct / 20;
-            if (left <= 0) go();
-            else second(left);
         }
     }
 
@@ -157,57 +170,112 @@ final class Anim extends BukkitRunnable {
         return Math.max(1, pl.getConfig().getInt("countdown-seconds", 3));
     }
 
-    /** title + subtitle + chat line + tick sound, once per second */
-    private void second(int n) {
-        String num = String.valueOf(n);
-        p.showTitle(Title.title(c(pl.msg("title")), c(pl.msg("subtitle").replace("<n>", num)),
-                Title.Times.times(Duration.ZERO, Duration.ofMillis(1300), Duration.ofMillis(100))));
-        p.sendMessage(c(pl.msg("chat-count").replace("<n>", num)));
-        pl.play(p, "count");
+    /** title + "3s SHIFT TO CANCEL" in the action bar, and the boss bar slowly fills */
+    private void count() {
+        if (failed) {
+            abort("no-spot");
+            return;
+        }
+        if (!instant && pl.getConfig().getBoolean("cancel-on-move", false)) {
+            Location now = p.getLocation();
+            if (now.getWorld() != start.getWorld() || Math.hypot(now.getX() - start.getX(), now.getZ() - start.getZ()) > 0.6) {
+                abort("moved");
+                return;
+            }
+        }
+        int total = instant ? 0 : secs() * 20;
+        if (ct == 0 && !instant) {
+            p.showTitle(Title.title(c(pl.msg("title")), c(pl.msg("subtitle")),
+                    Title.Times.times(Duration.ofMillis(250), Duration.ofMillis(total * 50L + 3000), Duration.ofMillis(500))));
+            pl.play(p, "start");
+        }
+        if (ct >= total) {
+            go();
+            return;
+        }
+        if (ct % 20 == 0) {
+            p.sendActionBar(c(pl.msg("count-bar").replace("<n>", String.valueOf((total - ct) / 20))));
+            pl.play(p, "count");
+        }
+        bar.progress(Math.min(0.25f, 0.25f * ct / total));
+        ct += 2;
     }
 
-    /** the countdown is over: lift the player up (clouds + wind), or go straight to the target when there is no room */
+    /** the countdown is over: take off, or (Nether / roof above / no room) a plain teleport */
     private void go() {
         World pw = p.getWorld();
-        double ceil = (pw.getEnvironment() == World.Environment.NETHER ? pw.getLogicalHeight() : pw.getMaxHeight()) - 3;
-        boolean flat = instant || pw.getEnvironment() == World.Environment.NETHER || target.getWorld().getEnvironment() == World.Environment.NETHER;
-        double rise = flat ? 0 : Math.min(Math.max(0, pl.getConfig().getInt("rise-height", 100)), ceil - p.getY());
-        if (rise < 10) {
-            teleportUp();
+        double ceil = pw.getMaxHeight() - 4;
+        boolean sky = pw.getHighestBlockYAt(p.getLocation()) <= p.getLocation().getBlockY() + 1;
+        boolean flat = instant || !sky || pw.getEnvironment() == World.Environment.NETHER
+                || target != null && target.getWorld().getEnvironment() == World.Environment.NETHER
+                || world.getEnvironment() == World.Environment.NETHER;
+        riseStart = p.getY();
+        riseTop = Math.min(ceil, Math.max(riseStart + 100, pl.getConfig().getInt("rise-to-y", 260)));
+        if (flat || riseTop - riseStart < 20) {
+            enterHoverOrGo(false);
             return;
         }
         phase = Phase.RISE;
         riseT = 0;
-        riseTop = p.getY() + rise;
         lastY = p.getY();
         p.clearTitle();
-        p.sendActionBar(Component.empty());
-        int amp = (int) Math.max(0, Math.min(250, pl.getConfig().getInt("rise-speed", 30) - 1));
+        int amp = (int) Math.max(0, Math.min(250, pl.getConfig().getInt("rise-speed", 80) - 1));
         p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 20 * 30, amp, false, false, false));
+        levitating = true;
         pl.play(p, "launch");
     }
 
-    /** every 2 ticks while rising: clouds around the screen, wind, and the check for the top */
+    /** every 2 ticks while rising: clouds, wind, height counter, boss bar */
     private void rise() {
         riseT += 2;
         p.setFallDistance(0f);
-        Location e = p.getEyeLocation();
-        p.spawnParticle(Particle.CLOUD, e, 70, 1.0, 0.8, 1.0, 0.02);
+        p.spawnParticle(Particle.CLOUD, p.getEyeLocation(), 70, 1.0, 0.8, 1.0, 0.02);
         p.getWorld().spawnParticle(Particle.CLOUD, p.getLocation(), 8, 0.4, 0.4, 0.4, 0.02);
         if (riseT % 4 == 0) pl.play(p, "rise");
         double y = p.getY();
+        int cloudY = pl.getConfig().getInt("cloud-height", 192);
+        String bartxt = y > cloudY ? pl.msg("clouds-bar") : pl.msg("rise-bar").replace("<n>", String.valueOf((int) Math.max(0, y - riseStart)));
+        p.sendActionBar(c(bartxt));
+        bar.progress((float) Math.max(0.25, Math.min(1.0, 0.25 + 0.75 * (y - riseStart) / Math.max(1, riseTop - riseStart))));
         boolean stuck = false;
         if (riseT % 20 == 0) {
             stuck = y - lastY < 1.0;
             lastY = y;
         }
-        if (y >= riseTop - 1 || stuck || riseT > 400) endRise();
+        if (y >= riseTop - 1 || stuck || riseT > 400) {
+            p.removePotionEffect(PotionEffectType.LEVITATION);
+            levitating = false;
+            enterHoverOrGo(true);
+        }
     }
 
-    private void endRise() {
-        if (phase != Phase.RISE) return;
-        p.removePotionEffect(PotionEffectType.LEVITATION);
-        teleportUp();
+    /** the top is reached (or no takeoff): go on when the safe place is known, else wait with "LOADING CHUNKS" */
+    private void enterHoverOrGo(boolean flying) {
+        if (target != null) {
+            teleportUp();
+            return;
+        }
+        phase = Phase.HOVER;
+        hoverT = 0;
+        if (flying) {
+            p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 20 * 30, 0, false, false, false));
+            levitating = true;
+        }
+    }
+
+    private void hover() {
+        hoverT += 2;
+        p.setFallDistance(0f);
+        if (failed || hoverT > 400) {
+            cancelTakeoff("no-spot");
+            return;
+        }
+        p.sendActionBar(c(pl.msg("loading")));
+        if (target != null) {
+            if (levitating) p.removePotionEffect(PotionEffectType.LEVITATION);
+            levitating = false;
+            teleportUp();
+        }
     }
 
     /** send the player high above the safe spot, then let them fall down to it */
@@ -216,7 +284,7 @@ final class Anim extends BukkitRunnable {
         World w = dest.getWorld();
         double ceiling = (w.getEnvironment() == World.Environment.NETHER ? w.getLogicalHeight() : w.getMaxHeight()) - 3;
         boolean flat = instant || w.getEnvironment() == World.Environment.NETHER || p.getWorld().getEnvironment() == World.Environment.NETHER;
-        double drop = flat ? 0 : Math.max(0, pl.getConfig().getInt("drop-height", 120));
+        double drop = flat ? 0 : Math.max(0, pl.getConfig().getInt("drop-height", 150));
         double y = Math.min(dest.getY() + drop, ceiling);
         totalDrop = Math.max(0, y - dest.getY());
         Location hi = dest.clone();
@@ -239,22 +307,14 @@ final class Anim extends BukkitRunnable {
 
     private void arrive() {
         pl.setCooldown(p);
-        pl.protect(p);
-        String pretty = biome.toUpperCase(Locale.ROOT);
-        int dx = (int) (target.getX() - cfg.getInt("center-x", 0)), dz = (int) (target.getZ() - cfg.getInt("center-z", 0));
-        double dist = Math.sqrt((double) dx * dx + (double) dz * dz);
-        String how = dist < 2000 ? "close by" : dist < 6000 ? "far" : "far away";
-        p.showTitle(Title.title(c(pl.msg("arrive-title").replace("<biome>", pretty)),
-                c(pl.msg("arrive-subtitle").replace("<how>", how).replace("<x>", String.valueOf(target.getBlockX()))
-                        .replace("<z>", String.valueOf(target.getBlockZ()))),
-                Title.Times.times(Duration.ofMillis(400), Duration.ofMillis(3600), Duration.ofMillis(1000))));
+        pl.protect(p, pl.getConfig().getInt("protect-seconds", 5));
         if (totalDrop <= 10) {
             land();
             return;
         }
-        String nice = biome.isEmpty() ? "" : Character.toUpperCase(biome.charAt(0)) + biome.substring(1);
-        bar = BossBar.bossBar(c(pl.msg("bossbar").replace("<biome>", nice)), 1f, BossBar.Color.BLUE, BossBar.Overlay.PROGRESS);
-        p.showBossBar(bar);
+        bar.color(BossBar.Color.GREEN);
+        bar.name(c(pl.msg("bossbar").replace("<biome>", biome)));
+        bar.progress(0f);
         dropT = 0;
         phase = Phase.DROP;
     }
@@ -268,18 +328,14 @@ final class Anim extends BukkitRunnable {
             land();
             return;
         }
-        bar.progress((float) Math.max(0, Math.min(1, alt / totalDrop)));
-        p.sendActionBar(c(pl.msg("skip").replace("<n>", String.valueOf((int) alt))));
+        bar.progress((float) Math.max(0, Math.min(1, 1 - alt / totalDrop)));
+        p.sendActionBar(c(pl.msg("skip").replace("<n>", String.valueOf((int) alt)).replace("<biome>", biome)));
         if (alt > totalDrop * 0.75) p.spawnParticle(Particle.CLOUD, p.getEyeLocation(), 40, 1.0, 0.8, 1.0, 0.02);
         if (dropT % 6 == 0) pl.play(p, "fall");
     }
 
-    /** Shift pressed: finish the rise, or go straight to the ground while falling */
-    void skip() {
-        if (phase == Phase.RISE) {
-            endRise();
-            return;
-        }
+    /** Shift pressed while falling: go straight to the ground */
+    private void skip() {
         if (phase != Phase.DROP) return;
         phase = Phase.WAIT;
         p.setFallDistance(0f);
@@ -288,10 +344,13 @@ final class Anim extends BukkitRunnable {
 
     private void land() {
         p.setFallDistance(0f);
-        pl.protect(p);
+        pl.protect(p, pl.getConfig().getInt("protect-seconds", 5));
         p.sendActionBar(Component.empty());
+        p.showTitle(Title.title(c(pl.msg("done-title")), c(pl.msg("done-subtitle").replace("<biome>", biome.toUpperCase(Locale.ROOT))),
+                Title.Times.times(Duration.ofMillis(300), Duration.ofMillis(3000), Duration.ofMillis(1000))));
+        p.sendMessage(c(pl.msg("chat-done").replace("<world>", label(target.getWorld()))));
         pl.play(p, "land");
         pl.play(p, "land2");
         stop();
     }
-}
+                                                    }
