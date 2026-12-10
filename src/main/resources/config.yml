@@ -4,7 +4,8 @@ countdown-seconds: 3        # animation time before the teleport
 cooldown-seconds: 60        # per player (permission pdrtp.bypass = no cooldown, pdrtp.instant = no animation)
 cancel-on-move: true        # moving during the countdown cancels it
 cancel-on-damage: true
-protect-seconds: 5          # damage protection after landing (0 = off)
+drop-height: 150            # you land this many blocks above the ground and fall down (0 = no sky drop)
+protect-seconds: 5          # no fall damage this long after landing (0 = off)
 max-tries: 30               # how many random spots are tried to find a safe one
 
 # One menu button per entry. "world" must be the real folder name of the world.
@@ -41,8 +42,39 @@ worlds:
     center-z: 0
     enabled: false
 
+# Sounds are Minecraft sound names (or sounds from a resource pack). Blank name = silent.
+sounds:
+  count:                    # every countdown second 3 .. 2 .. 1
+    name: "block.note_block.hat"
+    volume: 0.6
+    pitch: 1.2
+  wind:                     # while falling from the sky
+    name: "item.elytra.flying"
+    volume: 0.5
+    pitch: 1.0
+  arrive:
+    name: ""
+    volume: 1.0
+    pitch: 1.0
+  land:
+    name: ""
+    volume: 1.0
+    pitch: 1.0
+  cancel:
+    name: "block.note_block.bass"
+    volume: 1.0
+    pitch: 0.6
+
 messages:
   prefix: "<gradient:#7c5cff:#00e5ff><bold>PD RTP</bold></gradient> <dark_gray>┃</dark_gray> "
+  loading: "<yellow>⚡ <bold>RTP</bold> <dark_gray>»</dark_gray> <white>LOADING CHUNKS... PLEASE WAIT"
+  title: "<yellow><bold>⚡ TELEPORTING ⚡"
+  subtitle: "<white>TELEPORTING IN <yellow><n> ⏱</yellow> SECONDS..."
+  chat-count: "<yellow>⚡ <bold>RTP</bold> <dark_gray>»</dark_gray> <white>TELEPORTING IN <yellow><n></yellow> SECONDS... <red><italic>(Don't move!)"
+  arrive-title: "<gradient:#ff6ec7:#6ec7ff><bold><biome></bold></gradient>"
+  arrive-subtitle: "<gray><how> <dark_gray>·</dark_gray> <white>X <x> Z <z>"
+  bossbar: "<aqua><bold>RTP</bold> <gray>landing in <white><biome>"
+  skip: "<white>▼ <n> m <dark_gray>·</dark_gray> <gray>Shift to skip"
   cooldown: "<red>Please wait <white><n></white> seconds before using RTP again."
   busy: "<red>You are already teleporting."
   unknown: "<red>Unknown or disabled place. Use /rtp to open the menu."
