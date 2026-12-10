@@ -4,7 +4,9 @@ countdown-seconds: 3        # animation time before the teleport
 cooldown-seconds: 60        # per player (permission pdrtp.bypass = no cooldown, pdrtp.instant = no animation)
 cancel-on-move: true        # moving during the countdown cancels it
 cancel-on-damage: true
-drop-height: 150            # you land this many blocks above the ground and fall down (0 = no sky drop)
+rise-height: 100            # you are lifted this many blocks up (clouds + wind) before the teleport (0 = off)
+rise-speed: 30              # blocks per second while rising
+drop-height: 120            # then you appear this many blocks above the new spot and fall down (0 = no fall)
 protect-seconds: 5          # no fall damage this long after landing (0 = off)
 max-tries: 30               # how many random spots are tried to find a safe one
 
@@ -48,18 +50,30 @@ sounds:
     name: "block.note_block.hat"
     volume: 0.6
     pitch: 1.2
-  wind:                     # while falling from the sky
+  launch:                   # the moment you are lifted up
+    name: "entity.firework_rocket.launch"
+    volume: 0.8
+    pitch: 0.8
+  rise:                     # wind while going up (repeats)
     name: "item.elytra.flying"
+    volume: 0.8
+    pitch: 0.8
+  teleport:                 # at the top, when you are sent to the new place
+    name: "entity.enderman.teleport"
+    volume: 1.0
+    pitch: 1.2
+  fall:                     # a different wind while falling down (repeats)
+    name: "item.trident.riptide_1"
+    volume: 0.4
+    pitch: 1.3
+  land:                     # on the ground
+    name: "entity.player.big_fall"
+    volume: 0.8
+    pitch: 0.9
+  land2:
+    name: "entity.player.levelup"
     volume: 0.5
-    pitch: 1.0
-  arrive:
-    name: ""
-    volume: 1.0
-    pitch: 1.0
-  land:
-    name: ""
-    volume: 1.0
-    pitch: 1.0
+    pitch: 1.5
   cancel:
     name: "block.note_block.bass"
     volume: 1.0
