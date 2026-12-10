@@ -20,6 +20,7 @@ import java.util.Locale;
  * One teleport, in 3 parts:
  * 1) "loading chunks" while a safe place is searched, 2) title + chat countdown 3..2..1, 3) the player is lifted up with clouds
  * and wind, 4) sent above the target and falls down with a biome title, boss bar and a height counter (Shift = skip).
+ * Anything that involves the Nether is a plain teleport (the Nether roof is bedrock).
  */
 final class Anim extends BukkitRunnable {
     private enum Phase { SEARCH, COUNT, RISE, WAIT, DROP }
@@ -169,7 +170,8 @@ final class Anim extends BukkitRunnable {
     private void go() {
         World pw = p.getWorld();
         double ceil = (pw.getEnvironment() == World.Environment.NETHER ? pw.getLogicalHeight() : pw.getMaxHeight()) - 3;
-        double rise = instant ? 0 : Math.min(Math.max(0, pl.getConfig().getInt("rise-height", 100)), ceil - p.getY());
+        boolean flat = instant || pw.getEnvironment() == World.Environment.NETHER || target.getWorld().getEnvironment() == World.Environment.NETHER;
+        double rise = flat ? 0 : Math.min(Math.max(0, pl.getConfig().getInt("rise-height", 100)), ceil - p.getY());
         if (rise < 10) {
             teleportUp();
             return;
@@ -190,7 +192,7 @@ final class Anim extends BukkitRunnable {
         riseT += 2;
         p.setFallDistance(0f);
         Location e = p.getEyeLocation();
-        p.spawnParticle(Particle.CLOUD, e, 30, 1.2, 0.9, 1.2, 0.02);
+        p.spawnParticle(Particle.CLOUD, e, 70, 1.0, 0.8, 1.0, 0.02);
         p.getWorld().spawnParticle(Particle.CLOUD, p.getLocation(), 8, 0.4, 0.4, 0.4, 0.02);
         if (riseT % 4 == 0) pl.play(p, "rise");
         double y = p.getY();
@@ -213,7 +215,8 @@ final class Anim extends BukkitRunnable {
         Location dest = target;
         World w = dest.getWorld();
         double ceiling = (w.getEnvironment() == World.Environment.NETHER ? w.getLogicalHeight() : w.getMaxHeight()) - 3;
-        double drop = instant ? 0 : Math.max(0, pl.getConfig().getInt("drop-height", 120));
+        boolean flat = instant || w.getEnvironment() == World.Environment.NETHER || p.getWorld().getEnvironment() == World.Environment.NETHER;
+        double drop = flat ? 0 : Math.max(0, pl.getConfig().getInt("drop-height", 120));
         double y = Math.min(dest.getY() + drop, ceiling);
         totalDrop = Math.max(0, y - dest.getY());
         Location hi = dest.clone();
@@ -267,7 +270,7 @@ final class Anim extends BukkitRunnable {
         }
         bar.progress((float) Math.max(0, Math.min(1, alt / totalDrop)));
         p.sendActionBar(c(pl.msg("skip").replace("<n>", String.valueOf((int) alt))));
-        if (alt > totalDrop * 0.75) p.spawnParticle(Particle.CLOUD, p.getEyeLocation(), 12, 1.2, 0.9, 1.2, 0.02);
+        if (alt > totalDrop * 0.75) p.spawnParticle(Particle.CLOUD, p.getEyeLocation(), 40, 1.0, 0.8, 1.0, 0.02);
         if (dropT % 6 == 0) pl.play(p, "fall");
     }
 
@@ -291,4 +294,4 @@ final class Anim extends BukkitRunnable {
         pl.play(p, "land2");
         stop();
     }
-            }
+}
