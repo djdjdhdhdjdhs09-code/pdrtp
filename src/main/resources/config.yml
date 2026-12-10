@@ -62,10 +62,10 @@ sounds:
     name: "entity.enderman.teleport"
     volume: 1.0
     pitch: 1.2
-  fall:                     # a different wind while falling down (repeats)
-    name: "item.trident.riptide_1"
-    volume: 0.4
-    pitch: 1.3
+  fall:                     # wind while falling down (repeats)
+    name: "item.elytra.flying"
+    volume: 0.8
+    pitch: 1.1
   land:                     # on the ground
     name: "entity.player.big_fall"
     volume: 0.8
