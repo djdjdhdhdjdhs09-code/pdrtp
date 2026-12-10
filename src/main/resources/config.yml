@@ -1,12 +1,13 @@
 # PD RTP - random teleport. Edit, then /rtp reload (or restart).
 
-countdown-seconds: 3        # animation time before the teleport
+countdown-seconds: 3        # countdown before the takeoff (title + action bar)
 cooldown-seconds: 60        # per player (permission pdrtp.bypass = no cooldown, pdrtp.instant = no animation)
-cancel-on-move: true        # moving during the countdown cancels it
+cancel-on-move: false       # true = moving during the countdown cancels it (Shift always cancels)
 cancel-on-damage: true
-rise-height: 100            # you are lifted this many blocks up (clouds + wind) before the teleport (0 = off)
-rise-speed: 30              # blocks per second while rising
-drop-height: 120            # then you appear this many blocks above the new spot and fall down (0 = no fall)
+rise-to-y: 260              # the player flies straight up to this height (above the clouds)
+rise-speed: 80              # blocks per second while flying up
+cloud-height: 192           # above this height the action bar says "OVER THE CLOUDS"
+drop-height: 150            # after the teleport you appear this many blocks above the new spot and fall down (0 = no fall)
 protect-seconds: 5          # no fall damage this long after landing (0 = off)
 max-tries: 30               # how many random spots are tried to find a safe one
 
@@ -46,14 +47,18 @@ worlds:
 
 # Sounds are Minecraft sound names (or sounds from a resource pack). Blank name = silent.
 sounds:
-  count:                    # every countdown second 3 .. 2 .. 1
+  start:                    # when the TELEPORTING title appears
+    name: "entity.firework_rocket.launch"
+    volume: 0.5
+    pitch: 1.5
+  count:                    # every countdown second
     name: "block.note_block.hat"
     volume: 0.6
     pitch: 1.2
-  launch:                   # the moment you are lifted up
+  launch:                   # the moment the takeoff starts
     name: "entity.firework_rocket.launch"
-    volume: 0.8
-    pitch: 0.8
+    volume: 1.0
+    pitch: 0.7
   rise:                     # wind while going up (repeats)
     name: "item.elytra.flying"
     volume: 0.8
@@ -81,14 +86,19 @@ sounds:
 
 messages:
   prefix: "<gradient:#7c5cff:#00e5ff><bold>PD RTP</bold></gradient> <dark_gray>┃</dark_gray> "
-  loading: "<yellow>⚡ <bold>RTP</bold> <dark_gray>»</dark_gray> <white>LOADING CHUNKS... PLEASE WAIT"
+  chat-start: "<yellow>⚡ <bold>RTP</bold> <dark_gray>»</dark_gray> <white>HOLD ON WHILE WE FIND A SAFE LOCATION!"
   title: "<yellow><bold>⚡ TELEPORTING ⚡"
-  subtitle: "<white>TELEPORTING IN <yellow><n> ⏱</yellow> SECONDS..."
-  chat-count: "<yellow>⚡ <bold>RTP</bold> <dark_gray>»</dark_gray> <white>TELEPORTING IN <yellow><n></yellow> SECONDS... <red><italic>(Don't move!)"
-  arrive-title: "<gradient:#ff6ec7:#6ec7ff><bold><biome></bold></gradient>"
-  arrive-subtitle: "<gray><how> <dark_gray>·</dark_gray> <white>X <x> Z <z>"
-  bossbar: "<aqua><bold>RTP</bold> <gray>landing in <white><biome>"
-  skip: "<white>▼ <n> m <dark_gray>·</dark_gray> <gray>Shift to skip"
+  subtitle: "<white>SNEAK TO CANCEL TAKEOFF"
+  count-bar: "<yellow>• <white><n>s <dark_gray>·</dark_gray> <gray>SHIFT TO CANCEL"
+  rise-bar: "<white><n>m <dark_gray>·</dark_gray> <gray>SHIFT TO CANCEL"
+  clouds-bar: "<aqua>OVER THE CLOUDS <dark_gray>·</dark_gray> <gray>SHIFT TO CANCEL"
+  loading: "<yellow>LOADING CHUNKS, PLEASE WAIT"
+  bossbar-up: "<yellow><bold>⚡ RTP</bold> <white>TAKING OFF FROM <world>"
+  bossbar: "<green><bold>✓ RTP</bold> <white>LANDING IN <biome>"
+  skip: "<green><n>m <dark_gray>·</dark_gray> <white><biome> <dark_gray>·</dark_gray> <gray>SHIFT TO SKIP"
+  done-title: "<green><bold>✓ TELEPORTED ✓"
+  done-subtitle: "<white>YOU HAVE BEEN SUCCESSFULLY TELEPORTED <dark_gray>·</dark_gray> <yellow><biome>"
+  chat-done: "<green>✓ <bold>RTP</bold> <dark_gray>»</dark_gray> <white>SUCCESSFULLY TELEPORTED TO <world>!"
   cooldown: "<red>Please wait <white><n></white> seconds before using RTP again."
   busy: "<red>You are already teleporting."
   unknown: "<red>Unknown or disabled place. Use /rtp to open the menu."
@@ -97,4 +107,5 @@ messages:
   reloaded: "<green>Config reloaded."
   moved: "You moved"
   damaged: "You took damage"
+  sneak: "You cancelled"
   no-spot: "No safe place found, try again"
