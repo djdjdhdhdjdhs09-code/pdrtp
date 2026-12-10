@@ -142,7 +142,7 @@ public final class PDRTP extends JavaPlugin implements CommandExecutor, TabCompl
     public void onSneak(PlayerToggleSneakEvent e) {
         if (!e.isSneaking()) return;
         Anim a = running.get(e.getPlayer().getUniqueId());
-        if (a != null) a.skip();
+        if (a != null) a.sneak();
     }
 
     @EventHandler
