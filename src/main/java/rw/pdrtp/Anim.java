@@ -5,26 +5,30 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
-import org.bukkit.Particle;
-import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 
 import java.time.Duration;
 import java.util.Locale;
 
-/** One teleport: closing particle ring, big title with a progress bar, boss bar, then a landing title with the biome. */
+/**
+ * One teleport, in 3 parts:
+ * 1) "loading chunks" while a safe place is searched, 2) title + chat countdown 3..2..1, 3) the player lands high in the sky
+ * and falls down with a biome title, boss bar and a height counter (Shift = skip).
+ */
 final class Anim extends BukkitRunnable {
+    private enum Phase { SEARCH, COUNT, WAIT, DROP }
+
     private final PDRTP pl;
     private final Player p;
     private final World world;
     private final ConfigurationSection cfg;
     private final boolean instant;
-    private int total, t;
+    private Phase phase = Phase.SEARCH;
+    private int t, ct, dropT;
+    private double totalDrop;
     private Location start;
     private volatile Location target;
     private volatile boolean failed;
@@ -46,29 +50,24 @@ final class Anim extends BukkitRunnable {
 
     void start() {
         start = p.getLocation().clone();
-        total = instant ? 2 : Math.max(1, pl.getConfig().getInt("countdown-seconds", 3)) * 20;
-        bar = BossBar.bossBar(c("<gradient:#7c5cff:#00e5ff><bold>RTP</bold></gradient> <gray>Finding a safe place..."), 0f,
-                BossBar.Color.PURPLE, BossBar.Overlay.NOTCHED_10);
-        if (!instant) p.showBossBar(bar);
         pl.finder().find(world, cfg.getInt("min", 500), cfg.getInt("max", 5000), cfg.getInt("center-x", 0), cfg.getInt("center-z", 0))
                 .thenAccept(loc -> {
                     if (loc == null) {
                         failed = true;
                         return;
                     }
-                    biome = pretty(loc);
+                    biome = loc.getBlock().getBiome().getKey().getKey().replace('_', ' ');
                     target = loc;
                 });
         started = true;
         runTaskTimer(pl, 0L, 2L);
     }
 
-    private static String pretty(Location l) {
-        String k = l.getBlock().getBiome().getKey().getKey().replace('_', ' ');
-        return k.toUpperCase(Locale.ROOT);
+    boolean dropping() {
+        return phase == Phase.WAIT || phase == Phase.DROP;
     }
 
-    /** the countdown ends quietly (player left, plugin disabled) */
+    /** the animation ends (player left, plugin disabled, or landed) */
     void stop() {
         if (finished) return;
         finished = true;
@@ -78,16 +77,17 @@ final class Anim extends BukkitRunnable {
             } catch (IllegalStateException ignored) {
             }
         }
-        p.hideBossBar(bar);
+        if (bar != null) p.hideBossBar(bar);
         pl.running.remove(p.getUniqueId());
     }
 
-    /** the teleport is cancelled with a message */
+    /** the teleport is cancelled with a message (only before the player is sent up) */
     void abort(String reasonKey) {
-        if (finished) return;
+        if (finished || dropping()) return;
         stop();
         p.clearTitle();
-        p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1f, 0.6f);
+        p.sendActionBar(Component.empty());
+        pl.play(p, "cancel");
         p.showTitle(Title.title(c("<red><bold>CANCELLED"), c("<gray>" + pl.msg(reasonKey)),
                 Title.Times.times(Duration.ZERO, Duration.ofMillis(1500), Duration.ofMillis(500))));
     }
@@ -100,6 +100,14 @@ final class Anim extends BukkitRunnable {
             return;
         }
         t += 2;
+        if (phase == Phase.DROP) {
+            drop();
+            return;
+        }
+        if (phase == Phase.WAIT) {
+            if (t > 1200) stop();
+            return;
+        }
         if (!instant && pl.getConfig().getBoolean("cancel-on-move", true)) {
             Location now = p.getLocation();
             if (now.getWorld() != start.getWorld() || Math.hypot(now.getX() - start.getX(), now.getZ() - start.getZ()) > 0.6) {
@@ -111,67 +119,118 @@ final class Anim extends BukkitRunnable {
             abort("no-spot");
             return;
         }
-        if (!instant) ring();
-        if (!instant && (t == 2 || t % 20 == 0) && t < total) second();
-        if (!instant) bar.progress(Math.min(1f, (float) t / total));
-        if (t >= total) {
-            if (target != null) go();
-            else if (t > total + 400) abort("no-spot");
+        if (phase == Phase.SEARCH) {
+            if (target == null) {
+                p.sendActionBar(c(pl.msg("loading")));
+                if (t > 400) abort("no-spot");
+                return;
+            }
+            if (instant) {
+                go();
+                return;
+            }
+            p.sendActionBar(Component.empty());
+            phase = Phase.COUNT;
+            ct = 0;
+            second(secs());
+            return;
+        }
+        ct += 2;
+        if (ct % 20 == 0) {
+            int left = secs() - ct / 20;
+            if (left <= 0) go();
+            else second(left);
         }
     }
 
-    /** two particle spirals that rise and close in around the player */
-    private void ring() {
-        Location b = p.getLocation();
-        World w = p.getWorld();
-        double k = Math.min(1.0, (double) t / total);
-        double radius = 1.3 - 0.8 * k, h = ((t % 30) / 30.0) * 2.2, a = t * 0.45;
-        for (int i = 0; i < 2; i++) {
-            double ang = a + i * Math.PI;
-            w.spawnParticle(Particle.END_ROD, b.getX() + Math.cos(ang) * radius, b.getY() + h, b.getZ() + Math.sin(ang) * radius, 1, 0, 0, 0, 0);
-        }
-        w.spawnParticle(Particle.PORTAL, b.getX(), b.getY() + 1, b.getZ(), 6, 0.4, 0.7, 0.4, 0.4);
+    private int secs() {
+        return Math.max(1, pl.getConfig().getInt("countdown-seconds", 3));
     }
 
-    /** once per second: title with a progress bar, sound, boss bar text */
-    private void second() {
-        int left = (int) Math.ceil((total - t) / 20.0);
-        int secs = total / 20;
-        int done = Math.max(0, Math.min(secs, secs - left));
-        String blocks = "<#00e5ff>" + "▰".repeat(done) + "<dark_gray>" + "▱".repeat(secs - done);
-        p.showTitle(Title.title(c("<gradient:#7c5cff:#00e5ff><bold>TELEPORTING</bold></gradient>"),
-                c(blocks + " <white>" + left + "s <dark_gray>• <gray>stand still"),
+    /** title + subtitle + chat line + tick sound, once per second */
+    private void second(int n) {
+        String num = String.valueOf(n);
+        p.showTitle(Title.title(c(pl.msg("title")), c(pl.msg("subtitle").replace("<n>", num)),
                 Title.Times.times(Duration.ZERO, Duration.ofMillis(1300), Duration.ofMillis(100))));
-        p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.6f, 0.7f + 0.8f * (float) t / total);
-        bar.name(target == null
-                ? c("<gradient:#7c5cff:#00e5ff><bold>RTP</bold></gradient> <gray>Finding a safe place...")
-                : c("<gradient:#7c5cff:#00e5ff><bold>RTP</bold></gradient> <gray>Landing in <white>" + biome.toLowerCase(Locale.ROOT)));
+        p.sendMessage(c(pl.msg("chat-count").replace("<n>", num)));
+        pl.play(p, "count");
     }
 
+    /** send the player up, then let them fall down to the safe spot */
     private void go() {
         Location dest = target;
-        stop();
+        World w = dest.getWorld();
+        double ceiling = (w.getEnvironment() == World.Environment.NETHER ? w.getLogicalHeight() : w.getMaxHeight()) - 3;
+        double drop = instant ? 0 : Math.max(0, pl.getConfig().getInt("drop-height", 150));
+        double y = Math.min(dest.getY() + drop, ceiling);
+        totalDrop = Math.max(0, y - dest.getY());
+        Location hi = dest.clone();
+        hi.setY(y);
+        hi.setYaw(p.getLocation().getYaw());
+        hi.setPitch(totalDrop > 10 ? 60f : p.getLocation().getPitch());
+        phase = Phase.WAIT;
         p.clearTitle();
-        p.teleportAsync(dest).thenAccept(ok -> Bukkit.getScheduler().runTask(pl, () -> {
-            if (ok && p.isOnline()) arrive(dest);
+        p.sendActionBar(Component.empty());
+        p.setFallDistance(0f);
+        p.teleportAsync(hi).thenAccept(ok -> Bukkit.getScheduler().runTask(pl, () -> {
+            if (!ok || !p.isOnline()) {
+                stop();
+                return;
+            }
+            arrive();
         }));
     }
 
-    private void arrive(Location dest) {
-        World w = dest.getWorld();
-        Location mid = dest.clone().add(0, 1, 0);
-        w.spawnParticle(Particle.REVERSE_PORTAL, mid, 120, 0.5, 1, 0.5, 0.6);
-        w.spawnParticle(Particle.END_ROD, mid, 40, 0.4, 1, 0.4, 0.15);
-        w.playSound(dest, Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 1f);
-        p.playSound(dest, Sound.ENTITY_PLAYER_LEVELUP, 0.6f, 1.4f);
-        int protect = pl.getConfig().getInt("protect-seconds", 5);
-        if (protect > 0) p.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, protect * 20, 4, false, false));
-        double dx = dest.getX() - (start.getWorld() == w ? start.getX() : cfg.getInt("center-x", 0));
-        double dz = dest.getZ() - (start.getWorld() == w ? start.getZ() : cfg.getInt("center-z", 0));
-        int dist = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
-        p.showTitle(Title.title(c("<gradient:#ffd36e:#ff6ec7><bold>" + biome + "</bold></gradient>"),
-                c("<gray>X <white>" + dest.getBlockX() + " <gray>Z <white>" + dest.getBlockZ() + " <dark_gray>• <gray>" + dist + " blocks away"),
-                Title.Times.times(Duration.ofMillis(250), Duration.ofMillis(2800), Duration.ofMillis(900))));
+    private void arrive() {
         pl.setCooldown(p);
+        pl.protect(p);
+        String pretty = biome.toUpperCase(Locale.ROOT);
+        int dx = (int) (target.getX() - cfg.getInt("center-x", 0)), dz = (int) (target.getZ() - cfg.getInt("center-z", 0));
+        double dist = Math.sqrt((double) dx * dx + (double) dz * dz);
+        String how = dist < 2000 ? "close by" : dist < 6000 ? "far" : "far away";
+        p.showTitle(Title.title(c(pl.msg("arrive-title").replace("<biome>", pretty)),
+                c(pl.msg("arrive-subtitle").replace("<how>", how).replace("<x>", String.valueOf(target.getBlockX()))
+                        .replace("<z>", String.valueOf(target.getBlockZ()))),
+                Title.Times.times(Duration.ofMillis(400), Duration.ofMillis(3600), Duration.ofMillis(1000))));
+        pl.play(p, "arrive");
+        if (totalDrop <= 10) {
+            land();
+            return;
+        }
+        String nice = biome.isEmpty() ? "" : Character.toUpperCase(biome.charAt(0)) + biome.substring(1);
+        bar = BossBar.bossBar(c(pl.msg("bossbar").replace("<biome>", nice)), 1f, BossBar.Color.BLUE, BossBar.Overlay.PROGRESS);
+        p.showBossBar(bar);
+        dropT = 0;
+        phase = Phase.DROP;
     }
-                }
+
+    /** every 2 ticks while falling: height counter, boss bar, wind sound, landing check */
+    private void drop() {
+        dropT += 2;
+        p.setFallDistance(0f);
+        double alt = p.getY() - target.getY();
+        if (alt <= 1.6 || (dropT > 20 && p.isOnGround()) || dropT > 600) {
+            land();
+            return;
+        }
+        bar.progress((float) Math.max(0, Math.min(1, alt / totalDrop)));
+        p.sendActionBar(c(pl.msg("skip").replace("<n>", String.valueOf((int) alt))));
+        if (dropT % 6 == 0) pl.play(p, "wind");
+    }
+
+    /** Shift pressed while falling: go straight to the ground */
+    void skip() {
+        if (phase != Phase.DROP) return;
+        phase = Phase.WAIT;
+        p.setFallDistance(0f);
+        p.teleportAsync(target).thenAccept(ok -> Bukkit.getScheduler().runTask(pl, this::land));
+    }
+
+    private void land() {
+        p.setFallDistance(0f);
+        pl.protect(p);
+        p.sendActionBar(Component.empty());
+        pl.play(p, "land");
+        stop();
+    }
+}
